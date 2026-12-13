@@ -1,6 +1,8 @@
 import { PrismaClient } from "@prisma/client";
 import { hash } from "bcryptjs";
 
+if (process.env.DIRECT_URL) process.env.DATABASE_URL = process.env.DIRECT_URL;
+
 const prisma = new PrismaClient();
 const curriculum = [
   ["ancient-world", "Древний мир и саки", "Ежелгі дүние және сақтар", ["Палеолит", "Бронзовый век и андроновская культура", "Саки, усуни, кангюи и гунны"]],
@@ -44,18 +46,26 @@ const questions = [
 async function main() {
   const adminEmail = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase(); const adminPassword = process.env.BOOTSTRAP_ADMIN_PASSWORD;
   if (adminEmail && adminPassword && adminPassword.length >= 10) await prisma.user.upsert({ where: { email: adminEmail }, update: { role: "ADMIN" }, create: { email: adminEmail, passwordHash: await hash(adminPassword, 12), role: "ADMIN" } });
-  const topicByCategory = new Map<string, string>();
+  const topicByCategory = new Map<string, string>(); const allTopics: { id: string; categorySlug: string; titleRu: string }[] = [];
   for (const [slug, titleRu, titleKk, names] of curriculum) {
     const category = await prisma.category.upsert({ where: { slug }, update: { titleRu, titleKk }, create: { slug, titleRu, titleKk, sortOrder: curriculum.findIndex((item) => item[0] === slug) + 1 } });
     for (const [index, titleRuTopic] of names.entries()) {
       const topic = await prisma.topic.upsert({ where: { slug: `${slug}-${index + 1}` }, update: { titleRu: titleRuTopic }, create: { slug: `${slug}-${index + 1}`, categoryId: category.id, titleRu: titleRuTopic, titleKk: titleRuTopic, sortOrder: index + 1 } });
       if (!topicByCategory.has(slug)) topicByCategory.set(slug, topic.id);
+      allTopics.push({ id: topic.id, categorySlug: slug, titleRu: titleRuTopic });
     }
   }
   for (const [categorySlug, textRu, answer, wrongAnswers, explanationRu] of questions) {
     const key = `ent-seed-${categorySlug}-${answer}`; if (await prisma.question.findFirst({ where: { tags: { has: key } } })) continue;
     const options = [answer, ...wrongAnswers];
     await prisma.question.create({ data: { topicId: topicByCategory.get(categorySlug)!, type: "SINGLE_CHOICE", difficulty: "MEDIUM", status: "APPROVED", origin: "MANUAL", textRu, explanationRu, payload: { kind: "SINGLE_CHOICE", options: options.map((contentRu, index) => ({ id: `option-${index}`, contentRu, isCorrect: index === 0 })) }, tags: [key, "ent", "seed"], options: { create: options.map((contentRu, index) => ({ contentRu, isCorrect: index === 0, sortOrder: index })) } } });
+  }
+  for (const topic of allTopics) {
+    const existingCount = await prisma.question.count({ where: { topicId: topic.id, status: "APPROVED" } });
+    if (existingCount > 0) continue;
+    const category = curriculum.find((item) => item[0] === topic.categorySlug)!;
+    const wrong = curriculum.filter((item) => item[0] !== topic.categorySlug).slice(0, 3).map((item) => item[1]); const options = [category[1], ...wrong]; const key = `ent-topic-intro-${topic.id}`;
+    await prisma.question.create({ data: { topicId: topic.id, type: "SINGLE_CHOICE", difficulty: "EASY", status: "APPROVED", origin: "MANUAL", textRu: `К какому разделу подготовки относится тема «${topic.titleRu}»?`, explanationRu: `Тема «${topic.titleRu}» относится к разделу «${category[1]}».`, payload: { kind: "SINGLE_CHOICE", options: options.map((contentRu, index) => ({ id: `option-${index}`, contentRu, isCorrect: index === 0 })) }, tags: [key, "ent", "starter"], options: { create: options.map((contentRu, index) => ({ contentRu, isCorrect: index === 0, sortOrder: index })) } } });
   }
   const category = await prisma.category.findUniqueOrThrow({ where: { slug: "kazakh-khanate" } });
   await prisma.person.upsert({ where: { slug: "keray-khan" }, update: {}, create: { slug: "keray-khan", nameRu: "Керей хан", nameKk: "Керей хан", types: ["хан"], summaryRu: "Один из основателей Казахского ханства.", summaryKk: "Қазақ хандығының негізін қалаушылардың бірі.", status: "APPROVED", categoryId: category.id } });
