@@ -20,11 +20,11 @@ export function encodeSession(identity: Omit<SessionIdentity, "expiresAt">): str
 }
 export function decodeSession(token?: string): SessionIdentity | null {
   if (!token) return null;
-  const [encoded, signature] = token.split(".");
-  if (!encoded || !signature) return null;
-  const expected = signAuthValue(encoded);
-  if (signature.length !== expected.length || !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return null;
   try {
+    const [encoded, signature] = token.split(".");
+    if (!encoded || !signature) return null;
+    const expected = signAuthValue(encoded);
+    if (signature.length !== expected.length || !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return null;
     const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as SessionIdentity;
     return payload.expiresAt > Math.floor(Date.now() / 1000) ? payload : null;
   } catch { return null; }
